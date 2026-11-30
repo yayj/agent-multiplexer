@@ -8,7 +8,7 @@ find_package(range-v3 REQUIRED)
 
 set(multiplexer am)
 
-add_executable(${multiplexer} main.cpp)
+add_executable(${multiplexer} main.cpp misc.cpp)
 target_compile_definitions(${multiplexer} PRIVATE META_NO_STD_FORWARD_DECLARATIONS)
 set_target_properties(${multiplexer} PROPERTIES
   CXX_STANDARD 23

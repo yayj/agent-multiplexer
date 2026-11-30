@@ -1,3 +1,4 @@
+#include "misc.hpp"
 #include <bit>
 #include <boost/asio.hpp>
 #include <boost/asio/experimental/parallel_group.hpp>
@@ -24,24 +25,11 @@ using asio::experimental::make_parallel_group;
 using asio::experimental::wait_for_all;
 using asio::experimental::wait_for_one;
 
-static void daemonize(std::string_view pid, std::string_view log)
-{
-  // To be done.
-}
-
 static bool belongs_to_me(fs::path const& location)
 {
   using Stat = struct ::stat;
   auto fst   = Stat{};
   return ::stat(location.c_str(), &fst) == 0 && fst.st_uid == ::getuid();
-}
-
-static std::string replace_home(std::string_view orig)
-{
-  assert(!ranges::empty(orig));
-  if (orig[0] != '~') return std::format("{}", orig);
-  static auto home = std::string_view{::getenv("HOME")};
-  return std::format("{}{}", home, orig.substr(1));
 }
 
 template <std::integral Int, std::output_iterator<char> Iter> void write_int(Int data, Iter& it)
@@ -119,7 +107,7 @@ public:
                        static_cast<size_t>(ranges::distance(piece))
                    };
                  }) |
-                 views::transform([](auto&& name) { return fs::path{replace_home(name)}; });
+                 views::transform([](auto&& name) { return fs::path{am::replace_home(name)}; });
     while (true) {
       auto subs = paths | views::filter([](auto&& p) { return fs::is_directory(p); }) |
                   views::transform([](auto&& p) {
@@ -321,11 +309,11 @@ int main(int argc, char* argv[])
   }
 
   if (ranges::empty(fn)) fn = "~/.ssh/agent.sock";
-  fn = replace_home(fn);
+  fn = am::replace_home(fn);
 
   prepare_directory(fn);
 
-  if (args.count("daemon")) daemonize(pid, log);
+  if (args.count("daemon")) am::daemonize(pid, log);
 
   auto ctx = asio::io_context{};
   auto ex  = ctx.get_executor();
