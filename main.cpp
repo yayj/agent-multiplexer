@@ -12,17 +12,6 @@ namespace asio = boost::asio;
 namespace fs   = std::filesystem;
 namespace opts = boost::program_options;
 
-template <asio::execution::executor Executor>
-asio::awaitable<void> tear_down(Executor ex, std::string_view fn)
-{
-  auto sig = asio::signal_set{ex};
-  sig.add(SIGTERM);
-  sig.add(SIGINT);
-  co_await sig.async_wait(asio::use_awaitable);
-  fs::remove(fn);
-  exit(1);
-}
-
 static void prepare_directory(std::string_view fn)
 {
   auto path = fs::path{fn};
@@ -87,10 +76,9 @@ int main(int argc, char* argv[])
   auto ctx = asio::io_context{};
   auto ex  = ctx.get_executor();
 
-  asio::co_spawn(ex, tear_down(ex, fn), asio::detached);
-  auto multiplexer = am::Multiplexer{ex};
+  auto multiplexer = am::Multiplexer{ex, std::move(fn)};
 
-  multiplexer.start(fn, dirs);
+  multiplexer.start(std::move(dirs));
 
   ctx.run();
 

@@ -81,7 +81,27 @@ static Awaitable<std::vector<std::pair<std::string, std::string>>>
     );
   }
 
+  std::clog << std::format("Found {} identities in agent {}\n", ranges::size(ret), agent.path());
   co_return ret;
+}
+
+Awaitable<void> Multiplexer::set_signal()
+{
+  sig_.add(SIGTERM);
+  sig_.add(SIGINT);
+  co_await sig_.async_wait(asio::use_awaitable);
+}
+
+void Multiplexer::tear_down(std::exception_ptr eptr)
+{
+  try {
+    if (eptr) std::rethrow_exception(eptr);
+  }
+  catch (std::exception const& e) {
+    std::clog << std::format("Unexpected exception: {}\n", e.what());
+  }
+
+  fs::remove(fn_);
 }
 
 Awaitable<void> Multiplexer::handle_list(Socket& s, std::span<char> msg)
@@ -135,7 +155,7 @@ Awaitable<void> Multiplexer::handle_session(Socket s)
       co_await handle_sign(s, msg);
       break;
     default:
-      std::cout << std::format("Unsupported code: {:02x}\n", msg[4]);
+      std::clog << std::format("Unsupported code: {:02x}\n", msg[4]);
       co_await asio::async_write(s, asio::buffer("\x00\x00\x00\x01\x05"sv), asio::use_awaitable);
       break;
     }
@@ -167,6 +187,7 @@ Awaitable<void> Multiplexer::collect(std::string dirs)
     auto agents =
         views::concat(subs, paths) |
         views::filter([](auto&& path) { return fs::is_socket(path) && belongs_to_me(path); }) |
+        views::filter([this](auto&& path) { return !fs::equivalent(path, fn_); }) |
         views::transform([](auto&& path) { return path.string(); });
     auto tasks =
         make_parallel_group(ranges::to<std::vector>(agents | views::transform([=](auto&& name) {
@@ -204,26 +225,30 @@ Awaitable<void> Multiplexer::collect(std::string dirs)
   }
 }
 
-Awaitable<void> Multiplexer::accept(std::string fn)
+Awaitable<void> Multiplexer::accept()
 {
-  auto fe = Endpoint{fn};
-  acceptor_.open(fe.protocol());
-  acceptor_.bind(fe);
-  acceptor_.listen();
-
-  while (true)
-    asio::co_spawn(
-        strand_.get_inner_executor(),
-        handle_session(co_await acceptor_.async_accept(asio::use_awaitable)),
-        asio::detached
-    );
+  while (acceptor_.is_open()) {
+    auto [ec, s] = co_await acceptor_.async_accept(asio::as_tuple);
+    if (!ec)
+      asio::co_spawn(strand_.get_inner_executor(), handle_session(std::move(s)), asio::detached);
+  }
 }
 
-void Multiplexer::start(std::string const& fn, std::string const& dirs)
+void Multiplexer::start(std::string dirs)
 {
   auto ex = strand_.get_inner_executor();
-  asio::co_spawn(ex, collect(dirs), boost::asio::detached);
-  asio::co_spawn(ex, accept(fn), boost::asio::detached);
+  asio::co_spawn(
+      ex,
+      [this, ex, dirs = std::move(dirs)]() {
+        return make_parallel_group(
+                   asio::co_spawn(ex, collect(std::move(dirs)), asio::deferred),
+                   asio::co_spawn(ex, accept(), asio::deferred),
+                   asio::co_spawn(ex, set_signal(), asio::deferred)
+        )
+            .async_wait(wait_for_one(), asio::use_awaitable);
+      },
+      [this](auto eptr, auto&&...) { tear_down(eptr); }
+  );
 }
 
 }  // namespace am
