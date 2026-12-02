@@ -6,7 +6,7 @@
 
 namespace am {
 
-extern void daemonize(std::string_view pid, std::string_view log);
+extern void daemonize(std::string const& pid_file, std::string const& log_file);
 
 extern std::string replace_home(std::string_view orig);
 
