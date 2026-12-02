@@ -10,13 +10,8 @@ namespace am {
 
 namespace asio = boost::asio;
 
-using Strand    = asio::strand<asio::any_io_executor>;
-using stream    = asio::local::stream_protocol;
-using Acceptor  = stream::acceptor;
-using Socket    = stream::socket;
-using Endpoint  = stream::endpoint;
-using Timer     = asio::system_timer;
-using SignalSet = asio::signal_set;
+using Strand = asio::strand<asio::any_io_executor>;
+using stream = asio::local::stream_protocol;
 
 template <typename T> using Awaitable = asio::awaitable<T>;
 
@@ -30,18 +25,14 @@ private:
   Awaitable<void> handle_list(stream::socket& s, std::span<char> msg);
   Awaitable<void> handle_sign(stream::socket& s, std::span<char> msg);
   Awaitable<void> handle_session(stream::socket s);
-  Awaitable<void> set_signal();
+  Awaitable<void> setup_signal();
 
   void tear_down(std::exception_ptr eptr);
 
 public:
   template <boost::asio::execution::executor Executor>
   Multiplexer(Executor ex, std::string fn)
-    : fn_{std::move(fn)},
-      strand_{boost::asio::make_strand(ex)},
-      acceptor_{ex, Endpoint{fn_}},
-      timer_{ex},
-      sig_{ex}
+    : fn_{std::move(fn)}, strand_{boost::asio::make_strand(ex)}
   {
   }
 
@@ -50,9 +41,6 @@ public:
 private:
   std::string fn_;
   Strand      strand_;
-  Acceptor    acceptor_;
-  Timer       timer_;
-  SignalSet   sig_;
   Data        data_ = {};
 };
 

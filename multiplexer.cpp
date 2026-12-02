@@ -59,7 +59,7 @@ static Awaitable<std::string> read_message(stream::socket& s, uint32_t max = 102
 }
 
 static Awaitable<std::vector<std::pair<std::string, std::string>>>
-    request_ids(Socket s, Endpoint agent)
+    request_ids(stream::socket s, stream::endpoint agent)
 {
   co_await s.async_connect(agent, asio::use_awaitable);
   co_await asio::async_write(s, asio::buffer("\x00\x00\x00\x01\x0b"sv), asio::use_awaitable);
@@ -85,11 +85,12 @@ static Awaitable<std::vector<std::pair<std::string, std::string>>>
   co_return ret;
 }
 
-Awaitable<void> Multiplexer::set_signal()
+Awaitable<void> Multiplexer::setup_signal()
 {
-  sig_.add(SIGTERM);
-  sig_.add(SIGINT);
-  co_await sig_.async_wait(asio::use_awaitable);
+  auto ss = asio::signal_set{strand_.get_inner_executor()};
+  ss.add(SIGTERM);
+  ss.add(SIGINT);
+  co_await ss.async_wait(asio::use_awaitable);
 }
 
 void Multiplexer::tear_down(std::exception_ptr eptr)
@@ -98,13 +99,15 @@ void Multiplexer::tear_down(std::exception_ptr eptr)
     if (eptr) std::rethrow_exception(eptr);
   }
   catch (std::exception const& e) {
-    std::clog << std::format("Unexpected exception: {}\n", e.what());
+    auto se = dynamic_cast<boost::system::system_error const*>(&e);
+    if (se == nullptr || se->code() != asio::error::operation_aborted)
+      std::clog << std::format("Unexpected exception: {}\n", e.what());
   }
 
   fs::remove(fn_);
 }
 
-Awaitable<void> Multiplexer::handle_list(Socket& s, std::span<char> msg)
+Awaitable<void> Multiplexer::handle_list(stream::socket& s, std::span<char> msg)
 {
   co_await asio::post(asio::bind_executor(strand_, asio::use_awaitable));
 
@@ -124,7 +127,7 @@ Awaitable<void> Multiplexer::handle_list(Socket& s, std::span<char> msg)
   co_await asio::async_write(s, asio::buffer(rep), asio::use_awaitable);
 }
 
-Awaitable<void> Multiplexer::handle_sign(Socket& s, std::span<char> msg)
+Awaitable<void> Multiplexer::handle_sign(stream::socket& s, std::span<char> msg)
 {
   co_await asio::post(asio::bind_executor(strand_, asio::use_awaitable));
 
@@ -136,14 +139,14 @@ Awaitable<void> Multiplexer::handle_sign(Socket& s, std::span<char> msg)
     co_return;
   }
 
-  auto agent = Socket{s.get_executor()};
-  co_await agent.async_connect(Endpoint{it->second.second}, asio::use_awaitable);
+  auto agent = stream::socket{s.get_executor()};
+  co_await agent.async_connect(stream::endpoint{it->second.second}, asio::use_awaitable);
   co_await asio::async_write(agent, asio::buffer(msg), asio::use_awaitable);
 
   co_await asio::async_write(s, asio::buffer(co_await read_message(agent)), asio::use_awaitable);
 }
 
-Awaitable<void> Multiplexer::handle_session(Socket s)
+Awaitable<void> Multiplexer::handle_session(stream::socket s)
 {
   while (s.is_open()) {
     auto msg = co_await read_message(s);
@@ -165,6 +168,7 @@ Awaitable<void> Multiplexer::handle_session(Socket s)
 Awaitable<void> Multiplexer::collect(std::string dirs)
 {
   auto ex    = strand_.get_inner_executor();
+  auto timer = asio::system_timer{ex};
   auto paths = dirs | views::split(',') |
                views::filter([](auto&& piece) { return !ranges::empty(piece); }) |
                views::transform([](auto&& piece) {
@@ -187,21 +191,24 @@ Awaitable<void> Multiplexer::collect(std::string dirs)
     auto agents =
         views::concat(subs, paths) |
         views::filter([](auto&& path) { return fs::is_socket(path) && belongs_to_me(path); }) |
-        views::filter([this](auto&& path) { return !fs::equivalent(path, fn_); }) |
+        views::filter([this](auto&& path) {
+          auto ec = std::error_code{};
+          return !fs::equivalent(path, fn_, ec);
+        }) |
         views::transform([](auto&& path) { return path.string(); });
     auto tasks =
         make_parallel_group(ranges::to<std::vector>(agents | views::transform([=](auto&& name) {
                                                       return asio::co_spawn(
                                                           ex,
-                                                          request_ids(Socket{ex}, name),
+                                                          request_ids(stream::socket{ex}, name),
                                                           asio::deferred
                                                       );
                                                     })));
 
-    timer_.expires_after(1s);
+    timer.expires_after(1s);
     auto [oo, io, eptrs, rs, ec] = co_await make_parallel_group(
                                        tasks.async_wait(wait_for_all(), asio::deferred),
-                                       timer_.async_wait(asio::deferred)
+                                       timer.async_wait(asio::deferred)
     )
                                        .async_wait(wait_for_one(), asio::use_awaitable);
 
@@ -220,17 +227,18 @@ Awaitable<void> Multiplexer::collect(std::string dirs)
     co_await asio::post(asio::bind_executor(strand_, asio::use_awaitable));
     std::swap(data, data_);
 
-    timer_.expires_after(10s);
-    co_await timer_.async_wait(asio::use_awaitable);
+    timer.expires_after(10s);
+    co_await timer.async_wait(asio::use_awaitable);
   }
 }
 
 Awaitable<void> Multiplexer::accept()
 {
-  while (acceptor_.is_open()) {
-    auto [ec, s] = co_await acceptor_.async_accept(asio::as_tuple);
-    if (!ec)
-      asio::co_spawn(strand_.get_inner_executor(), handle_session(std::move(s)), asio::detached);
+  auto ex = strand_.get_inner_executor();
+  auto ac = stream::acceptor{ex, fn_};
+  while (ac.is_open()) {
+    auto [ec, s] = co_await ac.async_accept(asio::as_tuple);
+    if (!ec) asio::co_spawn(ex, handle_session(std::move(s)), asio::detached);
   }
 }
 
@@ -243,11 +251,21 @@ void Multiplexer::start(std::string dirs)
         return make_parallel_group(
                    asio::co_spawn(ex, collect(std::move(dirs)), asio::deferred),
                    asio::co_spawn(ex, accept(), asio::deferred),
-                   asio::co_spawn(ex, set_signal(), asio::deferred)
+                   asio::co_spawn(ex, setup_signal(), asio::deferred)
         )
             .async_wait(wait_for_one(), asio::use_awaitable);
       },
-      [this](auto eptr, auto&&...) { tear_down(eptr); }
+      [this](auto eptr, auto t) {
+        auto [od, ec, ea, es] = t;
+        if (eptr)
+          tear_down(eptr);
+        else if (od[0] == 0)
+          tear_down(ec);
+        else if (od[1] == 0)
+          tear_down(ea);
+        else
+          tear_down(es);
+      }
   );
 }
 
