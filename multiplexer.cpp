@@ -85,6 +85,36 @@ static Awaitable<std::vector<std::pair<std::string, std::string>>>
   co_return ret;
 }
 
+template <typename R, ranges::range Agents>
+Awaitable<R> fetch(asio::system_timer& timer, Agents&& agents)
+{
+  if (ranges::begin(agents) == ranges::end(agents)) co_return R{};
+  auto tasks = make_parallel_group(
+      ranges::to<std::vector>(
+          agents | views::transform([ex = timer.get_executor()](auto&& name) {
+            return asio::co_spawn(ex, request_ids(stream::socket{ex}, name), asio::deferred);
+          })
+      )
+  );
+
+  timer.expires_after(1s);
+  auto [oo, io, eptrs, rs, ec] = co_await make_parallel_group(
+                                     tasks.async_wait(wait_for_all(), asio::deferred),
+                                     timer.async_wait(asio::deferred)
+  )
+                                     .async_wait(wait_for_one(), asio::use_awaitable);
+
+  co_return views::zip(eptrs, rs | views::move, agents) | views::filter([](auto&& item) {
+    return std::get<0>(item) == nullptr;
+  }) | views::transform([](auto&& item) {
+    return std::get<1>(item) | views::move | views::transform([fn = std::get<2>(item)](auto&& k) {
+             auto [id, comment] = std::move(k);
+             return std::make_pair(std::move(id), std::make_pair(std::move(comment), fn));
+           });
+  }) | views::join |
+      ranges::to<R>();
+}
+
 Awaitable<void> Multiplexer::setup_signal()
 {
   auto ss = asio::signal_set{strand_.get_inner_executor()};
@@ -196,36 +226,12 @@ Awaitable<void> Multiplexer::collect(std::string dirs)
           return !fs::equivalent(path, fn_, ec);
         }) |
         views::transform([](auto&& path) { return path.string(); });
-    auto tasks =
-        make_parallel_group(ranges::to<std::vector>(agents | views::transform([=](auto&& name) {
-                                                      return asio::co_spawn(
-                                                          ex,
-                                                          request_ids(stream::socket{ex}, name),
-                                                          asio::deferred
-                                                      );
-                                                    })));
-
-    timer.expires_after(1s);
-    auto [oo, io, eptrs, rs, ec] = co_await make_parallel_group(
-                                       tasks.async_wait(wait_for_all(), asio::deferred),
-                                       timer.async_wait(asio::deferred)
-    )
-                                       .async_wait(wait_for_one(), asio::use_awaitable);
-
-    auto data =
-        views::zip(eptrs, rs | views::move, agents) |
-        views::filter([](auto&& item) { return std::get<0>(item) == nullptr; }) |
-        views::transform([](auto&& item) {
-          return std::get<1>(item) | views::move |
-                 views::transform([fn = std::get<2>(item)](auto&& k) {
-                   auto [id, comment] = std::move(k);
-                   return std::make_pair(std::move(id), std::make_pair(std::move(comment), fn));
-                 });
-        }) |
-        views::join | ranges::to<Data>();
+    auto data = co_await fetch<Data>(timer, agents);
 
     co_await asio::post(asio::bind_executor(strand_, asio::use_awaitable));
     std::swap(data, data_);
+
+    std::clog << std::format("Collected {} identites under {}\n", ranges::size(data_), dirs);
 
     timer.expires_after(10s);
     co_await timer.async_wait(asio::use_awaitable);
