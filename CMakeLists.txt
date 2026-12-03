@@ -20,3 +20,4 @@ target_link_libraries(${multiplexer} PRIVATE
   Boost::log_setup
   Boost::program_options
   range-v3::range-v3)
+install(TARGETS ${multiplexer} RUNTIME DESTINATION bin)
