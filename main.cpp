@@ -71,7 +71,12 @@ int main(int argc, char* argv[])
 
   prepare_directory(fn);
 
-  if (args.count("daemon")) am::daemonize(pid, log);
+  if (args.count("daemon")) {
+    am::daemonize(pid);
+    am::setup_logger(log);
+  }
+  else
+    am::setup_logger(std::clog);
 
   auto ctx = asio::io_context{};
   auto ex  = ctx.get_executor();

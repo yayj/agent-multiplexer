@@ -2,8 +2,8 @@
 #include "misc.hpp"
 #include <bit>
 #include <boost/asio/experimental/parallel_group.hpp>
+#include <boost/log/trivial.hpp>
 #include <filesystem>
-#include <iostream>
 #include <range/v3/all.hpp>
 #include <sstream>
 #include <string_view>
@@ -81,7 +81,9 @@ static Awaitable<std::vector<std::pair<std::string, std::string>>>
     );
   }
 
-  std::clog << std::format("Found {} identities in agent {}\n", ranges::size(ret), agent.path());
+  BOOST_LOG_TRIVIAL(
+      debug
+  ) << std::format("Found {} identities in agent {}\n", ranges::size(ret), agent.path());
   co_return ret;
 }
 
@@ -131,7 +133,7 @@ void Multiplexer::tear_down(std::exception_ptr eptr)
   catch (std::exception const& e) {
     auto se = dynamic_cast<boost::system::system_error const*>(&e);
     if (se == nullptr || se->code() != asio::error::operation_aborted)
-      std::clog << std::format("Unexpected exception: {}\n", e.what());
+      BOOST_LOG_TRIVIAL(error) << std::format("Unexpected exception: {}\n", e.what());
   }
 
   fs::remove(fn_);
@@ -188,7 +190,7 @@ Awaitable<void> Multiplexer::handle_session(stream::socket s)
       co_await handle_sign(s, msg);
       break;
     default:
-      std::clog << std::format("Unsupported code: {:02x}\n", msg[4]);
+      BOOST_LOG_TRIVIAL(info) << std::format("Unsupported code: {:02x}\n", msg[4]);
       co_await asio::async_write(s, asio::buffer("\x00\x00\x00\x01\x05"sv), asio::use_awaitable);
       break;
     }
@@ -231,7 +233,9 @@ Awaitable<void> Multiplexer::collect(std::string dirs)
     co_await asio::post(asio::bind_executor(strand_, asio::use_awaitable));
     std::swap(data, data_);
 
-    std::clog << std::format("Collected {} identites under {}\n", ranges::size(data_), dirs);
+    BOOST_LOG_TRIVIAL(
+        debug
+    ) << std::format("Collected {} identites under {}\n", ranges::size(data_), dirs);
 
     timer.expires_after(10s);
     co_await timer.async_wait(asio::use_awaitable);

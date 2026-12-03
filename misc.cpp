@@ -1,4 +1,9 @@
 #include "misc.hpp"
+#include <boost/log/core.hpp>
+#include <boost/log/expressions.hpp>
+#include <boost/log/support/date_time.hpp>
+#include <boost/log/trivial.hpp>
+#include <boost/log/utility/setup.hpp>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -9,9 +14,45 @@
 
 namespace am {
 
-namespace fs = std::filesystem;
+using namespace std::literals;
 
-void daemonize(std::string const& pid_file, std::string const& log_file)
+namespace fs       = std::filesystem;
+namespace log      = boost::log;
+namespace expr     = log::expressions;
+namespace keywords = log::keywords;
+
+static auto mk_fmt()
+{
+  return expr::stream
+         << "["
+         << expr::format_date_time<boost::posix_time::ptime>("TimeStamp", "%Y-%m-%d %H:%M:%S")
+         << " " << expr::attr<log::trivial::severity_level>("Severity") << "] " << expr::smessage;
+}
+
+static void init_logger(log::trivial::severity_level level = log::trivial::debug)
+{
+  log::add_common_attributes();
+  log::core::get()->set_filter(log::trivial::severity >= level);
+}
+
+void setup_logger(std::ostream& stream)
+{
+  init_logger();
+  log::add_console_log(stream, keywords::auto_flush = true, keywords::format = mk_fmt());
+}
+
+void setup_logger(std::string_view log_file)
+{
+  init_logger();
+  log::add_file_log(
+      log_file,
+      keywords::auto_flush = true,
+      keywords::open_mode  = std::ios_base::app,
+      keywords::format     = mk_fmt()
+  );
+}
+
+void daemonize(std::string const& pid_file)
 {
   auto pid = ::fork();
   if (pid < 0) ::exit(EXIT_FAILURE);
@@ -28,11 +69,7 @@ void daemonize(std::string const& pid_file, std::string const& log_file)
   std::cin.rdbuf(nullptr);
   std::cout.rdbuf(nullptr);
   std::cerr.rdbuf(nullptr);
-
-  static auto lf = std::ofstream{log_file, std::ios_base::app};
-
-  std::clog.rdbuf(lf.rdbuf());
-  std::clog << std::unitbuf;
+  std::clog.rdbuf(nullptr);
 
   fs::current_path("/");
   ::umask(0);
