@@ -19,13 +19,14 @@ class Multiplexer {
 private:
   using Data = std::unordered_map<std::string, std::pair<std::string, std::string>>;
 
-  Awaitable<void> collect(std::string dirs);
+  Awaitable<void> collect(std::string_view dirs);
   Awaitable<void> accept();
+  Awaitable<void> setup_signal(std::string_view dirs);
 
+  Awaitable<void> refresh(std::string_view dirs);
   Awaitable<void> handle_list(stream::socket& s, std::span<char> msg);
   Awaitable<void> handle_sign(stream::socket& s, std::span<char> msg);
   Awaitable<void> handle_session(stream::socket s);
-  Awaitable<void> setup_signal();
 
   void tear_down(std::exception_ptr eptr);
 

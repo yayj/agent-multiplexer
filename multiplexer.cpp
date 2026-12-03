@@ -117,12 +117,53 @@ Awaitable<R> fetch(asio::system_timer& timer, Agents&& agents)
       ranges::to<R>();
 }
 
-Awaitable<void> Multiplexer::setup_signal()
+Awaitable<void> Multiplexer::refresh(std::string_view dirs)
+{
+  auto timer = asio::system_timer{strand_.get_inner_executor()};
+  auto paths = dirs | views::split(',') |
+               views::filter([](auto&& piece) { return !ranges::empty(piece); }) |
+               views::transform([](auto&& piece) {
+                 auto fn = std::string_view{
+                     std::addressof(*ranges::begin(piece)),
+                     static_cast<size_t>(ranges::distance(piece))
+                 };
+                 return fs::path{replace_home(fn)};
+               });
+  auto subs = paths | views::filter([](auto&& path) { return fs::is_directory(path); }) |
+              views::transform([](auto&& path) {
+                return fs::recursive_directory_iterator{
+                    path,
+                    fs::directory_options::skip_permission_denied
+                };
+              }) |
+              views::join | views::transform([](auto&& entry) { return entry.path(); });
+  auto agents =
+      views::concat(subs, paths) |
+      views::filter([](auto&& path) { return fs::is_socket(path) && belongs_to_me(path); }) |
+      views::filter([this](auto&& path) {
+        auto ec = std::error_code{};
+        return !fs::equivalent(path, fn_, ec);
+      }) |
+      views::transform([](auto&& path) { return path.string(); });
+  auto data = co_await fetch<Data>(timer, agents);
+
+  co_await asio::post(asio::bind_executor(strand_, asio::use_awaitable));
+  std::swap(data, data_);
+
+  BOOST_LOG_TRIVIAL(
+      debug
+  ) << std::format("Collected {} identites under {}\n", ranges::size(data_), dirs);
+}
+
+Awaitable<void> Multiplexer::setup_signal(std::string_view dirs)
 {
   auto ss = asio::signal_set{strand_.get_inner_executor()};
+  ss.add(SIGHUP);
   ss.add(SIGTERM);
   ss.add(SIGINT);
-  co_await ss.async_wait(asio::use_awaitable);
+  while (co_await ss.async_wait(asio::use_awaitable) == SIGHUP) {
+    co_await refresh(dirs);
+  }
 }
 
 void Multiplexer::tear_down(std::exception_ptr eptr)
@@ -197,46 +238,11 @@ Awaitable<void> Multiplexer::handle_session(stream::socket s)
   }
 }
 
-Awaitable<void> Multiplexer::collect(std::string dirs)
+Awaitable<void> Multiplexer::collect(std::string_view dirs)
 {
-  auto ex    = strand_.get_inner_executor();
-  auto timer = asio::system_timer{ex};
-  auto paths = dirs | views::split(',') |
-               views::filter([](auto&& piece) { return !ranges::empty(piece); }) |
-               views::transform([](auto&& piece) {
-                 auto fn = std::string_view{
-                     std::addressof(*ranges::begin(piece)),
-                     static_cast<size_t>(ranges::distance(piece))
-                 };
-                 return fs::path{replace_home(fn)};
-               });
-
+  auto timer = asio::system_timer{strand_.get_inner_executor()};
   while (true) {
-    auto subs = paths | views::filter([](auto&& path) { return fs::is_directory(path); }) |
-                views::transform([](auto&& path) {
-                  return fs::recursive_directory_iterator{
-                      path,
-                      fs::directory_options::skip_permission_denied
-                  };
-                }) |
-                views::join | views::transform([](auto&& entry) { return entry.path(); });
-    auto agents =
-        views::concat(subs, paths) |
-        views::filter([](auto&& path) { return fs::is_socket(path) && belongs_to_me(path); }) |
-        views::filter([this](auto&& path) {
-          auto ec = std::error_code{};
-          return !fs::equivalent(path, fn_, ec);
-        }) |
-        views::transform([](auto&& path) { return path.string(); });
-    auto data = co_await fetch<Data>(timer, agents);
-
-    co_await asio::post(asio::bind_executor(strand_, asio::use_awaitable));
-    std::swap(data, data_);
-
-    BOOST_LOG_TRIVIAL(
-        debug
-    ) << std::format("Collected {} identites under {}\n", ranges::size(data_), dirs);
-
+    co_await refresh(dirs);
     timer.expires_after(10s);
     co_await timer.async_wait(asio::use_awaitable);
   }
@@ -259,9 +265,9 @@ void Multiplexer::start(std::string dirs)
       ex,
       [this, ex, dirs = std::move(dirs)]() {
         return make_parallel_group(
-                   asio::co_spawn(ex, collect(std::move(dirs)), asio::deferred),
+                   asio::co_spawn(ex, collect(dirs), asio::deferred),
                    asio::co_spawn(ex, accept(), asio::deferred),
-                   asio::co_spawn(ex, setup_signal(), asio::deferred)
+                   asio::co_spawn(ex, setup_signal(dirs), asio::deferred)
         )
             .async_wait(wait_for_one(), asio::use_awaitable);
       },
