@@ -42,7 +42,7 @@ int main(int argc, char* argv[])
     ("daemon,d", "Daemonize")
     (
      "frontend,f",
-     opts::value<std::string>(&fn)->default_value("~/.ssh/agent.sock"),
+     opts::value<std::string>(&fn)->default_value("~/.ssh/am.sock"),
      "Fixed socket to accept connections"
     )
     (
@@ -61,12 +61,11 @@ int main(int argc, char* argv[])
   opts::store(opts::parse_command_line(argc, argv, desc), args);
   opts::notify(args);
 
-  if (args.count("help")) {
+  if (args.count("help") || argc == 1) {
     std::cout << desc;
     return 1;
   }
 
-  if (ranges::empty(fn)) fn = "~/.ssh/agent.sock";
   fn = am::replace_home(fn);
 
   prepare_directory(fn);
