@@ -11,6 +11,7 @@ extern void setup_logger(std::ostream&);
 
 extern void daemonize(std::string const& pid_file);
 
+extern void        prepare_directory(std::string_view fn);
 extern std::string replace_home(std::string_view orig);
 
 }  // namespace am

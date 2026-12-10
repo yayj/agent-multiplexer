@@ -2,26 +2,12 @@
 #include "multiplexer.hpp"
 #include <boost/asio.hpp>
 #include <boost/program_options.hpp>
-#include <filesystem>
 #include <iostream>
 #include <range/v3/all.hpp>
 #include <string>
-#include <string_view>
 
 namespace asio = boost::asio;
-namespace fs   = std::filesystem;
 namespace opts = boost::program_options;
-
-static void prepare_directory(std::string_view fn)
-{
-  auto path = fs::path{fn};
-  if (fs::exists(path))
-    throw std::system_error{
-        std::make_error_code(std::errc::file_exists),
-        std::format("{} exists", fn)
-    };
-  if (!fs::exists(path.parent_path())) fs::create_directories(path.parent_path());
-}
 
 int main(int argc, char* argv[])
 {
@@ -66,10 +52,6 @@ int main(int argc, char* argv[])
     return 1;
   }
 
-  fn = am::replace_home(fn);
-
-  prepare_directory(fn);
-
   if (args.count("daemon")) {
     am::daemonize(pid);
     am::setup_logger(log);
@@ -80,7 +62,7 @@ int main(int argc, char* argv[])
   auto ctx = asio::io_context{};
   auto ex  = ctx.get_executor();
 
-  auto multiplexer = am::Multiplexer{ex, std::move(fn)};
+  auto multiplexer = am::Multiplexer{ex, am::replace_home(fn)};
 
   multiplexer.start(std::move(dirs));
 

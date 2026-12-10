@@ -250,6 +250,7 @@ Awaitable<void> Multiplexer::collect(std::string_view dirs)
 
 Awaitable<void> Multiplexer::accept()
 {
+  prepare_directory(fn_);
   auto ex = strand_.get_inner_executor();
   auto ac = stream::acceptor{ex, fn_};
   while (ac.is_open()) {

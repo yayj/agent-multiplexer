@@ -75,6 +75,17 @@ void daemonize(std::string const& pid_file)
   ::umask(0);
 }
 
+void prepare_directory(std::string_view fn)
+{
+  auto path = fs::path{fn};
+  if (fs::exists(path))
+    throw std::system_error{
+        std::make_error_code(std::errc::file_exists),
+        std::format("{} exists", fn)
+    };
+  if (!fs::exists(path.parent_path())) fs::create_directories(path.parent_path());
+}
+
 std::string replace_home(std::string_view orig)
 {
   assert(!ranges::empty(orig));
