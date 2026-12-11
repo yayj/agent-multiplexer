@@ -52,7 +52,7 @@ void setup_logger(std::string_view log_file)
   );
 }
 
-void daemonize(std::string const& pid_file)
+void daemonize()
 {
   auto pid = ::fork();
   if (pid < 0) ::exit(EXIT_FAILURE);
@@ -62,9 +62,6 @@ void daemonize(std::string const& pid_file)
   pid = ::fork();
   if (pid < 0) ::exit(EXIT_FAILURE);
   if (pid > 0) ::exit(EXIT_SUCCESS);
-
-  auto pf = std::ofstream{pid_file};
-  pf << static_cast<int>(::getpid());
 
   std::cin.rdbuf(nullptr);
   std::cout.rdbuf(nullptr);
@@ -92,6 +89,18 @@ std::string replace_home(std::string_view orig)
   if (orig[0] != '~') return std::format("{}", orig);
   static auto home = std::string_view{::getenv("HOME")};
   return std::format("{}{}", home, orig.substr(1));
+}
+
+PidFile::PidFile(std::string fn) : fn_{std::move(fn)}
+{
+  auto ofs = std::ofstream{fn_};
+  ofs << static_cast<int>(::getpid());
+}
+
+PidFile::~PidFile()
+{
+  auto ec = std::error_code{};
+  fs::remove(fn_, ec);
 }
 
 }  // namespace am

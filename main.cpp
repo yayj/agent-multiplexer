@@ -39,7 +39,7 @@ int main(int argc, char* argv[])
     (
      "pid-file,p",
      opts::value<std::string>(&pid)->default_value("/dev/null"),
-     "PID file, enabled only if --daemon option specified"
+     "PID file"
     );
   // clang-format on
 
@@ -53,7 +53,7 @@ int main(int argc, char* argv[])
   }
 
   if (args.count("daemon")) {
-    am::daemonize(pid);
+    am::daemonize();
     am::setup_logger(log);
   }
   else
@@ -63,8 +63,9 @@ int main(int argc, char* argv[])
   auto ex  = ctx.get_executor();
 
   auto multiplexer = am::Multiplexer{ex, am::replace_home(fn)};
-
   multiplexer.start(std::move(dirs));
+
+  auto pid_file = am::PidFile{std::move(pid)};
 
   ctx.run();
 
