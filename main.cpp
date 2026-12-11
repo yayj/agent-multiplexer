@@ -54,7 +54,7 @@ int main(int argc, char* argv[])
 
   if (args.count("daemon")) {
     am::daemonize();
-    am::setup_logger(log);
+    am::setup_logger(am::replace_home(log));
   }
   else
     am::setup_logger(std::clog);
@@ -65,7 +65,7 @@ int main(int argc, char* argv[])
   auto multiplexer = am::Multiplexer{ex, am::replace_home(fn)};
   multiplexer.start(std::move(dirs));
 
-  auto pid_file = am::PidFile{std::move(pid)};
+  auto pid_file = am::PidFile{am::replace_home(pid)};
 
   ctx.run();
 
